@@ -18,7 +18,7 @@ body { margin: 0; font-family: 'Helvetica Neue', Arial, "Hiragino Kaku Gothic Pr
             box-sizing: border-box; transition: all 0.2s ease-out;
         }
 #canvas-container { width: 100vw; height: 100vh; cursor: move; touch-action: none; }
-@media screen and (max-width: 480px) { #ui-panel.collapsed { right: auto; } }
+@media screen and (max-width: 480px) { :root { --panel-width: calc(100vw - 20px); } #ui-panel { left: 10px; right: 10px; } #ui-panel.collapsed { right: auto; } }
 @media screen and (orientation: landscape) and (max-height: 500px) {
             :root { --panel-width: 260px; }
             #ui-panel { top: 5px; left: 5px; padding: 10px; max-height: calc(100vh - 10px); }
