@@ -327,6 +327,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -335,7 +338,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -345,6 +348,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -2074,17 +2078,17 @@ function animate() {
 
 // ===== カメラ =====
 function updateCamera() {
-    let centerPos = new THREE.Vector3(0, 1.0, 0);
-    if (persons.length === 2) {
-        centerPos = persons[0].person.position.clone().add(persons[1].person.position).multiplyScalar(0.5);
-        centerPos.y = 1.0;
-    }
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -2094,24 +2098,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -2120,7 +2139,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1';
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -2204,7 +2223,7 @@ function shareToX() {
 // ===== カメラ操作 =====
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -2417,6 +2436,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -2425,7 +2447,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -2435,6 +2457,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -3803,8 +3826,12 @@ function updateCamera() {
         viewCenter.copy(persons[0].person.position)
             .add(persons[1].person.position).multiplyScalar(0.5);
     }
-    const centerPos = viewCenter;
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
             centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
@@ -3819,24 +3846,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(V3(0, 0, 0));
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = V3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = V3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -3845,7 +3887,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1';
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -3926,7 +3968,7 @@ function shareToX() {
 // ===== カメラ操作（ドラッグ/ホイール/ピンチ。ズームは距離比例方式） =====
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -4126,6 +4168,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -4134,7 +4179,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -4144,6 +4189,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -5272,13 +5318,17 @@ function animate() {
 }
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
-    const centerPos = new THREE.Vector3(0, 1.2, -1.0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -5289,26 +5339,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            // 一人称: 基本向きは頭のワールド向きから得た視線方向（顔の前方=ローカル+z）に一致させ、ドラッグ回転はその上に乗せる
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            // 前方ベクトルは視線と完全一致させたまま、world up でロールを 0 に固定する
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -5317,7 +5380,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1'; // 一人称の時だけ自分の頭を隠す
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -5410,7 +5473,7 @@ function shareToX() {
 // ===== カメラ操作（四重奏から移植: ドラッグ/ホイール/ピンチ。ピッチ制限は全視点共通） =====
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => isDragging = true);
     window.addEventListener('mouseup', () => isDragging = false);
@@ -5617,6 +5680,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -5625,7 +5691,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -5635,6 +5701,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -7126,17 +7193,20 @@ function animate() {
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
     // サーブ指導はベースライン際の2人を寄って映すため、注視点を2人の中点へ移す
-    let centerPos = new THREE.Vector3(0, 0.9, 0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (mode === 'coach' && persons.length === 2) {
         centerPos = persons[0].person.position.clone().add(persons[1].person.position).multiplyScalar(0.5);
-        centerPos.y = 1.0;
     }
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -7147,26 +7217,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            // 一人称: 基本向きは頭のワールド向きから得た視線方向（顔の前方=ローカル+z）に一致させ、ドラッグ回転はその上に乗せる
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            // 前方ベクトルは視線と完全一致させたまま、world up でロールを 0 に固定する
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -7175,7 +7258,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1'; // 一人称の時だけ自分の頭を隠す
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -7281,7 +7364,7 @@ function shareToX() {
 // 距離クランプはこの sim の値（全体三人称 [1.2, 40]、各員三人称 [0.7, 5]）。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => isDragging = true);
     window.addEventListener('mouseup', () => isDragging = false);
@@ -7468,6 +7551,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -7476,7 +7562,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -7486,6 +7572,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -8374,13 +8461,17 @@ function animate() {
 }
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
-    const centerPos = new THREE.Vector3(0, 1.1, 0.2);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -8391,26 +8482,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            // 一人称: 基本向きは頭のワールド向きから得た視線方向（顔の前方=ローカル+z）に一致させ、ドラッグ回転はその上に乗せる
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            // 前方ベクトルは視線と完全一致させたまま、world up でロールを 0 に固定する
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -8419,7 +8523,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1'; // 一人称の時だけ自分の頭を隠す
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -8521,7 +8625,7 @@ function shareToX() {
 // 距離クランプ（camDist [1.2, 18]／viewDist [0.7, 5]）とピッチ制限 ±1.35 はこの sim のまま。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => isDragging = true);
     window.addEventListener('mouseup', () => isDragging = false);
@@ -8716,6 +8820,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -8724,7 +8831,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -8734,6 +8841,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -11606,15 +11714,17 @@ function updateCamera() {
     const targetFov = fpNow ? 76 : 50;
     if (camera.fov !== targetFov) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     const cA = persons.find(en => en.role === 'A'), cB = persons.find(en => en.role === 'B');
-    const centerPos = (cA && cB)
-        ? new THREE.Vector3((cA.person.position.x + cB.person.position.x) / 2, 1.05, (cA.person.position.z + cB.person.position.z) / 2)
-        : new THREE.Vector3(0, 1.05, 0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -11624,22 +11734,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(baseQ);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -11736,7 +11863,7 @@ function shareToX() {
 }
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -12042,6 +12169,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -12050,7 +12180,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -12060,6 +12190,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -13637,13 +13768,17 @@ function animate() {
 }
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
-    const centerPos = new THREE.Vector3(drill ? drill.focus.x : 0, 1.0, drill ? drill.focus.z : 0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -13653,24 +13788,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -13679,7 +13829,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1';
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -13764,7 +13914,7 @@ function shareToX() {
 // ホイールは exp(0.00074 × deltaY) 倍、ピンチは (前回間隔/今回間隔)^0.226 倍。camDist／viewDist 共通。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -13997,6 +14147,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -14005,7 +14158,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -14015,6 +14168,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -14983,14 +15137,18 @@ function updateCamera() {
     const pA = persons.length ? persons[0].person.position : new THREE.Vector3();
     const pB = persons.length > 1 ? persons[1].person.position : pA;
     const midY = persons.length ? persons.reduce((a, en) => a + en.dims.eyeY, 0) / persons.length * 0.62 : 1.0;
-    const centerPos = new THREE.Vector3((pA.x + pB.x) / 2, midY, (pA.z + pB.z) / 2);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     lastCamCenter = centerPos.clone();
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -15000,24 +15158,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -15026,7 +15199,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1'; // 一人称の時だけ自分の頭を隠す
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -15113,7 +15286,7 @@ function shareToX() {
 // ホイール exp(0.00074 × deltaY) 倍、ピンチ (前回間隔/今回間隔)^0.226 倍。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -15384,6 +15557,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -15392,7 +15568,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -15402,6 +15578,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -17308,13 +17485,17 @@ function animate() {
 }
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
-    const centerPos = new THREE.Vector3(drill ? drill.focus.x : 0, 1.0, drill ? drill.focus.z : 0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -17324,24 +17505,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -17350,7 +17546,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1';
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -17442,7 +17638,7 @@ function shareToX() {
 // ホイールは exp(0.00074 × deltaY) 倍、ピンチは (前回間隔/今回間隔)^0.226 倍。camDist／viewDist 共通。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
@@ -17701,6 +17897,9 @@ function createMannequin(color, heightCm, gender, name, role) {
     const head = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.8, 16, 16), bodyMat);
     head.position.y = (h - headH * 0.5) - eyeY;
     headBox.add(head);
+    group.headSphere = head;
+    group.headRadius = headH * 0.8;
+    group.eyeLocalY = 0;
     [-1, 1].forEach(side => {
         const eye = new THREE.Mesh(new THREE.SphereGeometry(headH * 0.12, 12, 12), eyeMat);
         eye.position.set(side * (headH * 0.28), 0, (headH * 0.7));
@@ -17709,7 +17908,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     group.add(headBox);
     group.headParts = headBox;
 
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(headH * 0.3, headH * 0.3, neckH, 16), bodyMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry((torsoDepth) * 0.5, (torsoDepth) * 0.5, neckH, 16), bodyMat);
     neck.position.y = h - headH - (neckH * 0.5);
     neck.userData.basePos = neck.position.clone();
     group.add(neck);
@@ -17719,6 +17918,7 @@ function createMannequin(color, heightCm, gender, name, role) {
     torso.position.y = legH + (torsoH * 0.5);
     torso.userData.basePos = torso.position.clone();
     group.add(torso);
+    group.torsoParts = torso;
     group.torsoMesh = torso;
 
     group.arms = [];
@@ -18938,15 +19138,17 @@ function animate() {
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
     // 全体三人称の中心は2人の中点（シリーズ統一）
-    const centerPos = persons.length === 2
-        ? persons[0].person.position.clone().add(persons[1].person.position).multiplyScalar(0.5).setY(1.0)
-        : new THREE.Vector3(drill ? drill.focus.x : 0, 1.0, drill ? drill.focus.z : 0);
+    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
+    const centerPos = new THREE.Vector3();
+    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (currentView === '3rd') {
+        rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
         camera.position.set(
-            centerPos.x + Math.sin(rotation.y) * camDist,
+            centerPos.x + Math.sin(rotation.y) * Math.cos(rotation.x) * camDist,
             centerPos.y + Math.sin(rotation.x) * camDist,
-            centerPos.z + Math.cos(rotation.y) * camDist
+            centerPos.z + Math.cos(rotation.y) * Math.cos(rotation.x) * camDist
         );
         camera.lookAt(centerPos);
     } else if (currentView.endsWith('3')) {
@@ -18956,24 +19158,39 @@ function updateCamera() {
             const target = self.person.headParts.getWorldPosition(new THREE.Vector3());
             target.y -= 0.12;
             camera.position.set(
-                target.x + Math.sin(rotation.y) * viewDist,
+                target.x + Math.sin(rotation.y) * Math.cos(rotation.x) * viewDist,
                 target.y + Math.sin(rotation.x) * viewDist,
-                target.z + Math.cos(rotation.y) * viewDist
+                target.z + Math.cos(rotation.y) * Math.cos(rotation.x) * viewDist
             );
             camera.lookAt(target);
         }
     } else {
-        const self = persons.find(en => en.role === currentView[0]);
-        if (self) {
-            camera.up.set(0, 1, 0);
-            self.person.headParts.getWorldPosition(camera.position);
-            const headQ = self.person.headParts.getWorldQuaternion(new THREE.Quaternion());
-            const gaze = new THREE.Vector3(0, 0, 1).applyQuaternion(headQ);
-            const baseQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.asin(Math.max(-1, Math.min(1, gaze.y))), Math.atan2(-gaze.x, -gaze.z), 0, 'YXZ'));
-            const opQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(rotation.x, rotation.y, 0, 'YXZ'));
-            const q = baseQ.multiply(opQ);
-            const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
-            camera.lookAt(camera.position.clone().add(fwd));
+        const _en = persons.find(en => en.role === currentView[0]);
+        if (_en) {
+
+        const self = _en.person;
+        // 地平線が傾かないよう、視点の「上」は常に世界の上方向に揃える
+        camera.up.set(0, 1, 0);
+        // カメラは頭球の表面に置き、頭部は残す。
+        // ドラッグで見回すと、カメラ自体が球面の上を移動して外向きに見る（首を回す感じ）
+        const _headR = self.headRadius;
+        const _centerY = self.headSphere.position.y;
+        const _basePitch = Math.asin(Math.max(-1, Math.min(1, (self.eyeLocalY - _centerY) / _headR))); // 初期位置＝両目の真ん中
+        // 上下は真上・真下の±90°まで（カメラが頭球の一番上・一番下に来る所で止まる）
+        const _pitchLimit = Math.PI / 2 - 0.001;
+        rotation.x = Math.max(-_pitchLimit - _basePitch, Math.min(_pitchLimit - _basePitch, rotation.x));
+        const _pitch = rotation.x + _basePitch;
+        const _dirLocal = new THREE.Vector3(
+            Math.sin(rotation.y) * Math.cos(_pitch),
+            Math.sin(_pitch),
+            Math.cos(rotation.y) * Math.cos(_pitch)
+        );
+        const _camLocal = new THREE.Vector3(0, _centerY, 0).addScaledVector(_dirLocal, _headR);
+        self.headParts.updateWorldMatrix(true, false);
+        camera.position.copy(self.headParts.localToWorld(_camLocal));
+        const _dirWorld = _dirLocal.clone().transformDirection(self.headParts.matrixWorld);
+        camera.lookAt(camera.position.clone().add(_dirWorld));
+    
         }
     }
 }
@@ -18982,7 +19199,7 @@ function updateCamera() {
 function refreshViewVisibility() {
     persons.forEach(en => {
         const isSelf = currentView === en.role + '1';
-        if (en.person.headParts) en.person.headParts.visible = !isSelf;
+        if (en.person.headParts) en.person.headParts.visible = true;
         if (en.person.nameTag) en.person.nameTag.visible = !isSelf;
     });
 }
@@ -19071,7 +19288,7 @@ function shareToX() {
 // ホイールは exp(0.00074 × deltaY) 倍、ピンチは (前回間隔/今回間隔)^0.226 倍。camDist／viewDist 共通。
 function setupControls() {
     const c = document.getElementById('canvas-container');
-    const clampPitch = () => { rotation.x = Math.max(-1.35, Math.min(1.35, rotation.x)); };
+    const clampPitch = () => { rotation.x = ((typeof currentView === 'undefined' || currentView === '3rd')) ? Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x)) : rotation.x; };
     const move = (dx, dy) => { if (!__active) return; rotation.y -= dx * 0.005; rotation.x -= dy * 0.005; clampPitch(); };
     c.addEventListener('mousedown', () => { if (__active) isDragging = true; });
     window.addEventListener('mouseup', () => isDragging = false);
