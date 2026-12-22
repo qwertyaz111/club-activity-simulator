@@ -7198,7 +7198,7 @@ function updateCamera() {
     persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
     if (persons.length) centerPos.multiplyScalar(1 / persons.length);
     if (mode === 'coach' && persons.length === 2) {
-        centerPos = persons[0].person.position.clone().add(persons[1].person.position).multiplyScalar(0.5);
+        centerPos.copy(persons[0].person.position).add(persons[1].person.position).multiplyScalar(0.5);
     }
     if (currentView === '3rd') {
         rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
