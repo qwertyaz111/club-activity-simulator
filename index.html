@@ -5629,7 +5629,7 @@ let scene, camera, renderer, stageGroup;
 let persons = [];             // {person, role, dims, racket}
 let currentView = '3rd';
 const VIEW_ORDER = ['3rd', 'A3', 'A1', 'B3', 'B1']; // 全体三人称 → A三人称・A一人称 → B三人称・B一人称
-const DEFAULT_ROT_3RD = { x: 0.34, y: 0.5 };
+const DEFAULT_ROT_3RD = { x: 0.26, y: 0.5 };
 let rotation = { x: DEFAULT_ROT_3RD.x, y: DEFAULT_ROT_3RD.y }, camDist = 23, viewDist = 2.0, isDragging = false, previousTouch = null, initialPinchDist = null;
 const FOCUS = { x: 0, z: 0 };   // ネット中心（各員の三人称の開始向きに使う）
 // 実物寸法（全ての身長で固定）: ネット（ポスト 1.07m／中央 0.914m の垂れ）、ボール半径、ラケット
@@ -5654,6 +5654,21 @@ let mode = 'rally';
 // （バレーと同方式。ユーザーのズーム操作は優先）。
 function defaultCamDist(m) { return m === 'coach' ? 8 : 23; }
 let camDistMode = 'rally'; // camDist の既定値を最後に適用したモード
+// 全体三人称の注視点は固定（いつものシミュレーターと同じ感触にするため、
+// 選手の移動に毎フレーム追従させない）。通常モードはネット中心の胴体高さ
+// （胴体中心は身長の0.635倍で、初期身長158/171.5cmの平均では約1.05m）、
+// サーブ指導はシーン再構築時点の2人の胴体中点に固定する。
+const FOCUS_3RD_Y = 1.05;
+let focus3rd = new THREE.Vector3(0, FOCUS_3RD_Y, 0);
+function refreshFocus3rd() {
+    if (mode === 'coach' && persons.length === 2) {
+        focus3rd.set(0, 0, 0);
+        persons.forEach(en => { en.person.updateWorldMatrix(true, true); focus3rd.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
+        focus3rd.multiplyScalar(0.5);
+    } else {
+        focus3rd.set(0, FOCUS_3RD_Y, 0);
+    }
+}
 let drill = null;               // 現在のドリル（buildDrill で構築）
 let drillTime = 0;              // ドリル内経過秒（playing 中だけ進む）
 let playing = false;
@@ -7192,14 +7207,10 @@ function animate() {
 }
 // ===== カメラ（四重奏から移植。一人称は頭のワールド視線に一致させ、ロールは毎フレーム0） =====
 function updateCamera() {
-    // サーブ指導はベースライン際の2人を寄って映すため、注視点を2人の中点へ移す
-    // 三人称は床ドン式：全員の胴体の中心を注視点にし、距離を保って回る
-    const centerPos = new THREE.Vector3();
-    persons.forEach(en => { en.person.updateWorldMatrix(true, true); centerPos.add(en.person.torsoParts.getWorldPosition(new THREE.Vector3())); });
-    if (persons.length) centerPos.multiplyScalar(1 / persons.length);
-    if (mode === 'coach' && persons.length === 2) {
-        centerPos.copy(persons[0].person.position).add(persons[1].person.position).multiplyScalar(0.5);
-    }
+    // 三人称は床ドン式：固定した注視点（focus3rd）の周りを距離を保って回る。
+    // 注視点は選手の移動に追従させず、シーン再構築時にだけ決め直す
+    // （通常モードはネット中心、サーブ指導は2人の胴体中点）。
+    const centerPos = focus3rd;
     if (currentView === '3rd') {
         rotation.x = Math.max(-Math.PI * 0.499, Math.min(Math.PI * 0.499, rotation.x));
         camera.up.set(0, 1, 0);
@@ -7309,6 +7320,7 @@ function updateScene() {
     if (drill && drill.T > 0) drillTime = drillTime % drill.T;
     refreshViewLabel();
     poseAll(playing ? drillTime % drill.T : 0, playing);
+    refreshFocus3rd();
 }
 function swapAB() {
     const fields = ['name', 'gender', 'height', 'color'];
