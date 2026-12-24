@@ -313,7 +313,8 @@ let playing = false;
 // ===== マネキン =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -2422,7 +2423,8 @@ let playing = false;
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -4154,7 +4156,8 @@ const RIMC = new THREE.Vector3(RIM.x, RIM.y, RIM.z);
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -5681,7 +5684,8 @@ let matchSeedBase = (Date.now() % 2147483646) + 1; // セッションごとに�
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -7549,7 +7553,8 @@ let lastBallPos = new THREE.Vector3(0, 1, 2);
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -8818,7 +8823,8 @@ let playing = false;
 // ===== マネキン =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -12151,7 +12157,8 @@ let playing = false;
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -14129,7 +14136,8 @@ let playing = false;
 // ===== マネキン（剣道シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -15539,7 +15547,8 @@ let playing = false;
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
@@ -17879,7 +17888,8 @@ let playing = false;
 // ===== マネキン（四重奏シミュレーターから移植） =====
 function createMannequin(color, heightCm, gender, name, role) {
     const group = new THREE.Group();
-    const h = heightCm * 0.01;
+    const modelH = heightCm * 0.01 / 1.039; // 頭頂（modelH×1.039）を入力身長に合わせるため、身体寸法は全体を1/1.039に縮める
+    const h = modelH;
     const bodyMat = new THREE.MeshPhongMaterial({ color: color, transparent: true, opacity: 0.85 });
     const eyeMat = new THREE.MeshBasicMaterial({ color: 0x222222 });
     const headH = h * 0.13, neckH = h * 0.05, torsoH = h * 0.37, legH = h * 0.45;
